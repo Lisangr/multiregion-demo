@@ -1,0 +1,119 @@
+name: Multi-Region CI/CD
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-and-verify:
+    name: Build & Integration Tests (Docker Compose)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Validate Docker Compose config
+        run: docker compose config -q
+
+      - name: Build and start multi-region stack
+        run: docker compose up -d --build
+
+      - name: Wait for RU and INT MySQL initialization
+        run: |
+          for i in $(seq 1 45); do
+            if docker compose logs app-ru | grep -q "Database connected and table checked" && \
+               docker compose logs app-int | grep -q "Database connected and table checked"; then
+              echo "Both RU and INT contours connected to isolated MySQL DBs."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Timed out waiting for databases to initialize"
+          docker compose logs
+          exit 1
+
+      - name: Install Python test dependencies
+        run: python -m pip install --upgrade pip && pip install requests
+
+      - name: Run smoke and webhook idempotency tests
+        run: python -m unittest discover -s tests/ -v
+
+      - name: Run bash webhook check
+        run: bash tests/webhook_test.sh
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down stack
+        if: always()
+        run: docker compose down -v
+
+  deploy-ru:
+    name: Deploy to RU Production (Ansible)
+    needs: test-and-verify
+    if: github.event_name == 'workflow_dispatch' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production-ru
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ansible
+        run: pip install ansible
+
+      - name: Configure SSH and dynamic RU inventory
+        env:
+          RU_SSH_PRIVATE_KEY: ${{ secrets.RU_SSH_PRIVATE_KEY }}
+          RU_PROD_IP: ${{ secrets.RU_PROD_IP }}
+        run: |
+          mkdir -p ~/.ssh ansible/inventory
+          echo "$RU_SSH_PRIVATE_KEY" > ~/.ssh/id_ru
+          chmod 600 ~/.ssh/id_ru
+          printf "Host *\n\tStrictHostKeyChecking no\n" > ~/.ssh/config
+          printf "all:\n  hosts:\n    ru-prod-server-01:\n      ansible_host: %s\n      ansible_user: ubuntu\n      ansible_ssh_private_key_file: ~/.ssh/id_ru\n" "$RU_PROD_IP" > ansible/inventory/production-ru.yml
+
+      - name: Run Ansible playbook (RU)
+        run: |
+          cd ansible
+          ansible-playbook -i inventory/production-ru.yml playbooks/deploy.yml \
+            --extra-vars "docker_image=ghcr.io/${{ github.repository }}/shop-app:${{ github.sha }}"
+
+  deploy-int:
+    name: Deploy to INT Production (Ansible)
+    needs: test-and-verify
+    if: github.event_name == 'workflow_dispatch' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production-int
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ansible
+        run: pip install ansible
+
+      - name: Configure SSH and dynamic INT inventory
+        env:
+          INT_SSH_PRIVATE_KEY: ${{ secrets.INT_SSH_PRIVATE_KEY }}
+          INT_PROD_IP: ${{ secrets.INT_PROD_IP }}
+        run: |
+          mkdir -p ~/.ssh ansible/inventory
+          echo "$INT_SSH_PRIVATE_KEY" > ~/.ssh/id_int
+          chmod 600 ~/.ssh/id_int
+          printf "Host *\n\tStrictHostKeyChecking no\n" > ~/.ssh/config
+          printf "all:\n  hosts:\n    int-prod-server-01:\n      ansible_host: %s\n      ansible_user: ubuntu\n      ansible_ssh_private_key_file: ~/.ssh/id_int\n" "$INT_PROD_IP" > ansible/inventory/production-int.yml
+
+      - name: Run Ansible playbook (INT)
+        run: |
+          cd ansible
+          ansible-playbook -i inventory/production-int.yml playbooks/deploy.yml \
+            --extra-vars "docker_image=ghcr.io/${{ github.repository }}/shop-app:${{ github.sha }}"
