@@ -1,5 +1,7 @@
 # Multi-Region E-Commerce Infrastructure (RU / INT) 🌍
 
+[![Multi-Region CI/CD](https://github.com/Lisangr/multiregion-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/Lisangr/multiregion-demo/actions/workflows/ci.yml)
+
 Демонстрационный продакшн-каркас и локальный PoC-стенд для разделения e-commerce платформы (PHP CMS + MySQL) на два региона под единым публичным доменом (`example.com`) — **Регион A (RU, PSP-A)** и **Регион B (INT, Stripe)** — с жёсткой изоляцией персональных данных (ПДн), но общими медиа, почтой и CI/CD.
 
 > **Примечание по PoC:** Для быстрого локального запуска в `app/` поднят лёгкий mock-сервис на Node.js, эмулирующий поведение PHP/WooCommerce-бэкенда (работа с изолированной MySQL и идемпотентность вебхуков).
