@@ -1,0 +1,70 @@
+version: '3.8'
+
+services:
+  # --- РОУТЕР (Периметр Cloudflare / Edge) ---
+  router:
+    build: ./router
+    ports:
+      - "8080:80"
+    depends_on:
+      - app-ru
+      - app-int
+    networks:
+      - ru-net
+      - int-net
+
+  # --- КОНТУР RU (Регион А) ---
+  app-ru:
+    build: ./app
+    environment:
+      - REGION_NAME=RU-CONTOUR
+      - PORT=3000
+      - DB_HOST=mysql-ru
+      - DB_USER=root
+      - DB_PASSWORD=ru_secret_pass
+      - DB_NAME=shop_ru
+      - S3_BUCKET_NAME=media-shared-bucket
+    depends_on:
+      - mysql-ru
+    networks:
+      - ru-net
+
+  mysql-ru:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ru_secret_pass
+      MYSQL_DATABASE: shop_ru
+    networks:
+      - ru-net
+
+  # --- КОНТУР INT (Регион B) ---
+  app-int:
+    build: ./app
+    environment:
+      - REGION_NAME=INT-CONTOUR
+      - PORT=3000
+      - DB_HOST=mysql-int
+      - DB_USER=root
+      - DB_PASSWORD=int_secret_pass
+      - DB_NAME=shop_int
+      - S3_BUCKET_NAME=media-shared-bucket
+    depends_on:
+      - mysql-int
+    networks:
+      - int-net
+
+  mysql-int:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: int_secret_pass
+      MYSQL_DATABASE: shop_int
+    networks:
+      - int-net
+
+networks:
+  ru-net:
+    driver: bridge
+    internal: false # Изолированная сеть для RU контура
+  int-net:
+    driver: bridge
+    internal: false # Изолированная сеть для INT контура

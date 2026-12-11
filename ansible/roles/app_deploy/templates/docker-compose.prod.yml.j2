@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  app:
+    image: "{{ docker_image }}"
+    restart: always
+    environment:
+      - PORT=3000
+      - DB_HOST=localhost
+      - DB_USER=root
+      - DB_PASSWORD={{ db_password }}
+      - DB_NAME=shop_db
+    ports:
+      - "3000:3000"
+    networks:
+      - internal-net
+
+networks:
+  internal-net:
+    driver: bridge

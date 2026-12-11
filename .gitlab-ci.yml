@@ -1,0 +1,78 @@
+stages:
+  - test
+  - build
+  - deploy_ru
+  - deploy_int
+
+variables:
+  DOCKER_IMAGE: $CI_REGISTRY_IMAGE/shop-app:$CI_COMMIT_SHA
+
+# 1. Стадия тестов кода
+run_tests:
+  stage: test
+  image: python:3.10-slim
+  script:
+    - echo "Running unit and integration tests..."
+    - pip install requests
+    - python3 -m unittest discover -s tests/
+
+# 2. Сборка универсального Docker-образа и публикация в реестр
+build_image:
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5
+  script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker build -t $DOCKER_IMAGE ./app
+    - docker push $DOCKER_IMAGE
+
+# 3. Деплой в Регион RU (динамический инвентарь + RU-ключи из секретов)
+deploy_to_ru:
+  stage: deploy_ru
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache ansible openssh-client
+    - eval $(ssh-agent -s)
+    - echo "$RU_SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh && chmod 700 ~/.ssh/id_* 2>/dev/null || true
+    - echo -e "Host *\n\tStrictHostKeyChecking no\n" > ~/.ssh/config
+  script:
+    # Генерируем инвентарь для RU на лету из переменных GitLab
+    - mkdir -p ansible/inventory
+    - echo "all:" > ansible/inventory/production-ru.yml
+    - echo "  hosts:" >> ansible/inventory/production-ru.yml
+    - echo "    ru-prod-server-01:" >> ansible/inventory/production-ru.yml
+    - echo "      ansible_host: $RU_PROD_IP" >> ansible/inventory/production-ru.yml
+    - echo "      ansible_user: ubuntu" >> ansible/inventory/production-ru.yml
+    
+    # Запуск Ansible для RU
+    - cd ansible
+    - ansible-playbook -i inventory/production-ru.yml playbooks/deploy.yml --extra-vars "docker_image=$DOCKER_IMAGE"
+  environment:
+    name: production-ru
+
+# 4. Деплой в Регион INT (динамический инвентарь + INT-ключи из секретов)
+deploy_to_int:
+  stage: deploy_int
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache ansible openssh-client
+    - eval $(ssh-agent -s)
+    - echo "$INT_SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh && chmod 700 ~/.ssh/id_* 2>/dev/null || true
+    - echo -e "Host *\n\tStrictHostKeyChecking no\n" > ~/.ssh/config
+  script:
+    # Генерируем инвентарь для INT на лету из переменных GitLab
+    - mkdir -p ansible/inventory
+    - echo "all:" > ansible/inventory/production-int.yml
+    - echo "  hosts:" >> ansible/inventory/production-int.yml
+    - echo "    int-prod-server-01:" >> ansible/inventory/production-int.yml
+    - echo "      ansible_host: $INT_PROD_IP" >> ansible/inventory/production-int.yml
+    - echo "      ansible_user: ubuntu" >> ansible/inventory/production-int.yml
+    
+    # Запуск Ansible для INT (с передачей тега собранного образа)
+    - cd ansible
+    - ansible-playbook -i inventory/production-int.yml playbooks/deploy.yml --extra-vars "docker_image=$DOCKER_IMAGE"
+  environment:
+    name: production-int

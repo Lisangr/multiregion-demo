@@ -1,0 +1,24 @@
+- hosts: all
+  become: yes
+  tasks:
+    - name: Ensure project directory exists
+      file:
+        path: /opt/shop
+        state: directory
+        mode: '0755'
+
+    - name: Template docker-compose.yml on remote server
+      template:
+        src: ../roles/app_deploy/templates/docker-compose.prod.yml.j2
+        dest: /opt/shop/docker-compose.yml
+
+    - name: Pull new Docker image
+      community.docker.docker_image:
+        name: "{{ docker_image }}"
+        source: pull
+
+    - name: Restart application stack with zero downtime approach (or rolling restart)
+      community.docker.docker_compose_v2:
+        project_src: /opt/shop
+        state: present
+        pull: always
